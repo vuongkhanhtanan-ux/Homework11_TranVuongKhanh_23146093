@@ -1,0 +1,10 @@
+com\example\supportchat\dto\ChatMessageDTO$ChatMessageDTOBuilder.class
+com\example\supportchat\entity\ChatMessageEntity$ChatMessageEntityBuilder.class
+com\example\supportchat\service\ChatService.class
+com\example\supportchat\dto\ChatMessageDTO.class
+com\example\supportchat\entity\ChatMessageEntity.class
+com\example\supportchat\controller\ChatController.class
+com\example\supportchat\SupportChatApplication.class
+com\example\supportchat\repository\ChatMessageRepository.class
+com\example\supportchat\service\impl\ChatServiceImpl.class
+com\example\supportchat\config\WebSocketConfig.class

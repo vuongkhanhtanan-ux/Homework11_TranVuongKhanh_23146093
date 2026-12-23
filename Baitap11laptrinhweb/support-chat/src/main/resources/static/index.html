@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <title>Hỗ trợ khách hàng - WebSocket + Lịch sử</title>
+    <script src="https://jsdelivr.net"></script>
+    <script src="https://jsdelivr.net"></script>
+    <style>
+        body { font-family: Arial, sans-serif; max-width: 560px; margin: 30px auto; background: #f8f9fa; }
+        .card { background: #fff; padding: 20px; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,0.08); }
+        .row { margin-bottom: 12px; display: flex; gap: 8px; }
+        input, select, button { padding: 8px 10px; border: 1px solid #ccc; border-radius: 4px; }
+        button { background: #0d6efd; color: white; border: none; cursor: pointer; }
+        button:hover { background: #0b5ed7; }
+        #chatBox { border: 1px solid #ddd; height: 320px; overflow-y: auto; padding: 12px; margin-bottom: 12px; background: #fff; border-radius: 4px; }
+        .msg { margin: 8px 0; line-height: 1.4; }
+        .time { color: #888; font-size: 0.8em; margin-right: 4px; }
+        .AGENT { color: #0b5ed7; font-weight: bold; }
+        .CUSTOMER { color: #198754; font-weight: bold; }
+        .system-note { color: #6c757d; font-style: italic; font-size: 0.9em; margin-bottom: 8px; }
+    </style>
+</head>
+<body>
+<div class="card">
+    <h3 style="margin-top:0">Chat Hỗ Trợ Khách Hàng</h3>
+    
+    <div class="row">
+        <input id="ticketId" value="TICKET-01" placeholder="Mã phiên hỗ trợ" style="width: 110px;">
+        <input id="sender" placeholder="Tên của bạn" style="flex: 1;">
+        <select id="role">
+            <option value="CUSTOMER">Khách hàng</option>
+            <option value="AGENT">Nhân viên</option>
+        </select>
+        <button onclick="connect()">Kết nối</button>
+    </div>
+
+    <div id="chatBox">
+        <div class="system-note">Nhập thông tin và bấm "Kết nối" để bắt đầu...</div>
+    </div>
+
+    <div class="row" style="margin-bottom:0">
+        <input id="messageInput" style="flex:1" placeholder="Nhập tin nhắn..." onkeydown="if(event.key==='Enter') sendMsg()">
+        <button onclick="sendMsg()">Gửi</button>
+    </div>
+</div>
+
+<script>
+    let stompClient = null;
+    let currentTicket = null;
+
+    async function connect() {
+        const ticketInput = document.getElementById('ticketId').value.trim();
+        const sender = document.getElementById('sender').value.trim();
+
+        if (!ticketInput || !sender) {
+            return alert("Vui lòng nhập đầy đủ mã ticket và tên!");
+        }
+
+        // Ngắt kết nối cũ nếu người dùng đổi sang mã ticket khác
+        if (stompClient && stompClient.connected) {
+            stompClient.disconnect();
+        }
+
+        currentTicket = ticketInput;
+        const chatBox = document.getElementById('chatBox');
+        chatBox.innerHTML = `<div class="system-note">Đang tải lịch sử phòng ${currentTicket}...</div>`;
+
+        // 1. Gọi REST API lấy lịch sử tin nhắn cũ trước
+        await loadChatHistory(currentTicket);
+
+        // 2. Sau đó mới mở kết nối WebSocket để nhận tin nhắn mới
+        const socket = new SockJS('/ws-support');
+        stompClient = Stomp.over(socket);
+        stompClient.debug = null; // Tắt log rối trong console trình duyệt
+
+        stompClient.connect({}, () => {
+            chatBox.innerHTML += `<div class="system-note">--- Đã kết nối thời gian thực vào ${currentTicket} ---</div>`;
+            chatBox.scrollTop = chatBox.scrollHeight;
+
+            stompClient.subscribe('/topic/support.' + currentTicket, (res) => {
+                const message = JSON.parse(res.body);
+                renderMessage(message);
+            });
+        }, (error) => {
+            chatBox.innerHTML += `<div class="system-note" style="color:red">Lỗi kết nối WebSocket!</div>`;
+        });
+    }
+
+    async function loadChatHistory(ticketId) {
+        const chatBox = document.getElementById('chatBox');
+        try {
+            const response = await fetch(`/api/support/${encodeURIComponent(ticketId)}/history`);
+            if (!response.ok) throw new Error("Không thể tải lịch sử");
+
+            const messages = await response.json();
+            chatBox.innerHTML = ''; // Xóa dòng trạng thái đang tải
+
+            if (messages.length === 0) {
+                chatBox.innerHTML = `<div class="system-note">Chưa có tin nhắn nào trong ${ticketId}.</div>`;
+            } else {
+                messages.forEach(msg => renderMessage(msg));
+            }
+        } catch (err) {
+            chatBox.innerHTML = `<div class="system-note" style="color:red">Lỗi tải lịch sử: ${err.message}</div>`;
+        }
+    }
+
+    function renderMessage(data) {
+        const box = document.getElementById('chatBox');
+        const timeStr = formatTime(data.sentAt);
+        const roleLabel = data.role === 'AGENT' ? 'Nhân viên' : 'Khách';
+
+        const div = document.createElement('div');
+        div.className = 'msg';
+        div.innerHTML = `
+            <span class="time">[${timeStr}]</span>
+            <span class="${data.role}">[${roleLabel}] ${escapeHtml(data.sender)}:</span>
+            <span>${escapeHtml(data.content)}</span>
+        `;
+        box.appendChild(div);
+        box.scrollTop = box.scrollHeight;
+    }
+
+    function sendMsg() {
+        const input = document.getElementById('messageInput');
+        const content = input.value.trim();
+        const sender = document.getElementById('sender').value.trim();
+        const role = document.getElementById('role').value;
+
+        if (!stompClient || !stompClient.connected) {
+            return alert("Bạn chưa kết nối vào phòng chat!");
+        }
+        if (!content) return;
+
+        stompClient.send(`/app/support/${currentTicket}/send`, {}, JSON.stringify({
+            sender: sender,
+            role: role,
+            content: content
+        }));
+        input.value = '';
+    }
+
+    // Định dạng LocalDateTime từ Spring Boot (ví dụ: "2026-12-23T21:05:10.123") -> "21:05:10"
+    function formatTime(sentAt) {
+        if (!sentAt) return '';
+        const date = new Date(sentAt);
+        return isNaN(date.getTime()) ? '' : date.toLocaleTimeString('vi-VN');
+    }
+
+    // Chống lỗi XSS khi người dùng nhập thẻ HTML vào tin nhắn
+    function escapeHtml(text) {
+        if (!text) return '';
+        const div = document.createElement('div');
+        div.textContent = text;
+        return div.innerHTML;
+    }
+</script>
+</body>
+</html>
